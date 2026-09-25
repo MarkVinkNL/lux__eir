@@ -127,13 +127,7 @@ class CLI
 
     $this->settings = [];
     if (file_exists($configFile)) {
-      $parsed = @parse_ini_file($configFile, false, INI_SCANNER_RAW);
-      if ($parsed === false) {
-        $this->error('Could not parse ' . $configFile);
-        $this->error('PHP INI rules: no parentheses in comments; quote URLs like APP_URL="http://..."');
-        $this->exit(1);
-      }
-      $this->settings = $parsed;
+      $this->settings = parseEnvFile($configFile);
     }
 
     if (empty($this->settings)) {

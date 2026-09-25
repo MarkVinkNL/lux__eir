@@ -163,12 +163,97 @@ function findNamedFile(string $root, string $filename): ?string
 
 function parseEnvFile(?string $filePath): array
 {
-  if (!$filePath || !file_exists($filePath)) {
+  if (!$filePath || !is_file($filePath)) {
     return [];
   }
 
-  $parsed = parse_ini_file($filePath, false, INI_SCANNER_RAW);
-  return is_array($parsed) ? $parsed : [];
+  $contents = file_get_contents($filePath);
+  if ($contents === false) {
+    return [];
+  }
+
+  return eirParseEnvContents($contents);
+}
+
+/**
+ * Parse .env / .config text.
+ *
+ * PHP's parse_ini_file aborts the whole file when a # comment contains "(".
+ * Comment lines are skipped here, so parentheses in comments are fine.
+ * Values follow INI_SCANNER_RAW: double quotes are stripped, ; starts an
+ * inline comment outside those quotes, and # inside a value is kept.
+ */
+function eirParseEnvContents(string $contents): array
+{
+  if (str_starts_with($contents, "\xEF\xBB\xBF")) {
+    $contents = substr($contents, 3);
+  }
+
+  $parsed = [];
+  $lines = preg_split('/\R/', $contents) ?: [];
+
+  foreach ($lines as $line) {
+    $trimmed = trim($line);
+    if ($trimmed === '' || str_starts_with($trimmed, '#') || str_starts_with($trimmed, ';') || str_starts_with($trimmed, '[')) {
+      continue;
+    }
+
+    $separator = strpos($trimmed, '=');
+    if ($separator === false) {
+      continue;
+    }
+
+    $key = trim(substr($trimmed, 0, $separator));
+    if ($key === '') {
+      continue;
+    }
+
+    $parsed[$key] = eirParseIniRawValue(substr($trimmed, $separator + 1));
+  }
+
+  return $parsed;
+}
+
+/**
+ * INI_SCANNER_RAW value: trim, honor double quotes, cut ; comments outside them.
+ */
+function eirParseIniRawValue(string $value): string
+{
+  $value = trim($value);
+  if ($value === '' || !str_starts_with($value, '"')) {
+    return eirCutIniSemicolonComment($value);
+  }
+
+  $length = strlen($value);
+  for ($i = 1; $i < $length; $i++) {
+    if ($value[$i] === '\\' && ($i + 1) < $length) {
+      $i++;
+      continue;
+    }
+
+    if ($value[$i] !== '"') {
+      continue;
+    }
+
+    $rest = trim(substr($value, $i + 1));
+    if ($rest === '' || str_starts_with($rest, ';')) {
+      return substr($value, 1, $i - 1);
+    }
+
+    break;
+  }
+
+  return eirCutIniSemicolonComment($value);
+}
+
+function eirCutIniSemicolonComment(string $value): string
+{
+  $semi = strpos($value, ';');
+  if ($semi === false) {
+    return $value;
+  }
+
+  return trim(substr($value, 0, $semi));
 }
 
 /**
@@ -499,8 +584,8 @@ function eirSetConfigValue(string $file, string $key, string $value): void
 
 function eirReadConfigValue(string $file, string $key): ?string
 {
-  $parsed = @parse_ini_file($file, false, INI_SCANNER_RAW);
-  if (!is_array($parsed) || !isset($parsed[$key])) {
+  $parsed = parseEnvFile($file);
+  if (!isset($parsed[$key])) {
     return null;
   }
 
