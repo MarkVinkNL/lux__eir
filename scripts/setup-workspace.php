@@ -10,6 +10,7 @@ include_once __DIR__ . '/helpers.php';
 include_once __DIR__ . '/cli.php';
 
 $eir = dirname(realpath(dirname(__FILE__)));
+eirAssertToolDirectory($eir);
 $home = dirname($eir);
 $DS = DIRECTORY_SEPARATOR;
 
@@ -127,7 +128,7 @@ foreach ($skillSubmodules as $path => $url) {
 }
 
 eirWriteIfMissing($cli, $home . $DS . '.gitignore', $eir . $DS . 'workspace.gitignore');
-eirWriteIfMissing($cli, $home . $DS . 'AGENTS.md', $eir . $DS . 'AGENTS.md');
+eirWriteIfMissing($cli, $home . $DS . 'AGENTS.md', $eir . $DS . 'files' . $DS . 'workspace.AGENTS.md');
 eirWriteIfMissing($cli, $home . $DS . 'README.md', $eir . $DS . 'files' . $DS . 'workspace.README.md');
 eirWriteGitkeep($cli, $home . $DS . 'images');
 eirWriteGitkeep($cli, $home . $DS . 'files');

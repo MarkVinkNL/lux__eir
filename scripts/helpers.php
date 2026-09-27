@@ -13,6 +13,17 @@ function eirCommandRunnable(string $binary, string $versionFlag = '--version'): 
   return $code === 0;
 }
 
+function eirAssertToolDirectory(string $eir): void
+{
+  if (basename($eir) === 'eir') {
+    return;
+  }
+
+  fwrite(STDERR, "Eir only runs from an Environment's eir/ directory.\n");
+  fwrite(STDERR, "This checkout is the tool repository. From an Environment run: php eir/run.php\n");
+  exit(1);
+}
+
 function eirPromptBoolMatches(string $answer, string $check): bool
 {
   $answer = strtolower(trim($answer));

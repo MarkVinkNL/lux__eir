@@ -2,6 +2,8 @@
 
 Deploy tool for Lux/Ivory Environments. Successor-style port of Lunae.
 
+This repository is the tool only. The glossary and ADRs live in the Development workspace, which submodules this repo at `app/`. Environments still receive an `AGENTS.md` from `files/workspace.AGENTS.md` during install.
+
 ## Create an Environment
 
 This repository must be **public**. GitHub SSH is not required to fetch Eir; it is required afterwards for private remotes (skills, Application).

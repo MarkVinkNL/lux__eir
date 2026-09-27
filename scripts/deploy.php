@@ -10,6 +10,7 @@ include_once __DIR__ . '/helpers.php';
 include_once __DIR__ . '/cli.php';
 
 $eir = dirname(realpath(dirname(__FILE__)));
+eirAssertToolDirectory($eir);
 $home = dirname($eir);
 $DS = DIRECTORY_SEPARATOR;
 
