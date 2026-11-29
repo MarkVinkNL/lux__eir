@@ -9,6 +9,8 @@ EIR_FILES_FOLDER=files
 
 EIR_GIT_REMOTE_BRANCH=production
 EIR_GIT_REPOSITORY=git@github.com:MarkVinkNL/ivory.nl.git
+# Monorepo: folder inside the repository that holds the Application (deployed to EIR_SITE_FOLDER)
+# EIR_GIT_SUBDIR=app
 
 # LARAVEL / Application - only keys present in env templates are written
 # Do not set APP_KEY here; Eir preserves or generates it

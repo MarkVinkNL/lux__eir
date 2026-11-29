@@ -420,10 +420,93 @@ function writeLastCommit(string $sitePath, string $home, string $gitBin, $cli): 
     $cli->error('Could not read commit hash from ' . $sitePath)->exit(1);
   }
 
+  eirWriteLastCommit($cli, $home, $hash);
+}
+
+/**
+ * last_commit: line 1 = deployed commit, optional line 2 = tree hash of EIR_GIT_SUBDIR.
+ */
+function eirWriteLastCommit(CLI $cli, string $home, string $commit, ?string $tree = null): void
+{
+  $contents = $commit . (($tree !== null && $tree !== '') ? PHP_EOL . $tree : '');
   $target = $home . DIRECTORY_SEPARATOR . 'last_commit';
-  if (file_put_contents($target, $hash) === false) {
+  if (file_put_contents($target, $contents) === false) {
     $cli->error('Could not write last_commit')->exit(1);
   }
+}
+
+/**
+ * @return array{commit: ?string, tree: ?string}
+ */
+function eirReadLastCommit(string $home): array
+{
+  $file = $home . DIRECTORY_SEPARATOR . 'last_commit';
+  $lines = is_file($file) ? preg_split('/\R/', trim((string) file_get_contents($file))) : [];
+  $commit = trim((string) ($lines[0] ?? ''));
+  $tree = trim((string) ($lines[1] ?? ''));
+
+  return [
+    'commit' => $commit !== '' ? $commit : null,
+    'tree' => $tree !== '' ? $tree : null,
+  ];
+}
+
+/**
+ * EIR_GIT_SUBDIR: folder inside EIR_GIT_REPOSITORY that holds the Application (monorepo).
+ * Empty = the repository root is the Application (default behaviour).
+ */
+function eirGitSubdir(CLI $cli): string
+{
+  $subdir = trim(str_replace('\\', '/', trim((string) $cli->configOptional('EIR_GIT_SUBDIR', ''))), '/');
+  if ($subdir === '') {
+    return '';
+  }
+
+  foreach (explode('/', $subdir) as $part) {
+    if ($part === '.' || $part === '..' || !preg_match('/^[A-Za-z0-9._-]+$/', $part)) {
+      $cli->error('EIR_GIT_SUBDIR is not a safe relative path: ' . $subdir)->exit(1);
+    }
+  }
+
+  return $subdir;
+}
+
+/**
+ * Tree hash of $subdir at the tip of $branch, without a checkout.
+ * Fetches one commit plus trees (no file contents) into a throwaway bare repo.
+ * Returns null when the probe fails, so the caller deploys rather than skips.
+ */
+function eirRemoteSubdirTreeHash(string $git, string $repository, string $branch, string $subdir, string $scratch): ?string
+{
+  try {
+    eirRemoveDirectory($scratch);
+  } catch (RuntimeException $e) {
+    return null;
+  }
+
+  $q = escapeshellarg($scratch);
+  $hash = null;
+
+  if (
+    execCheck($git . ' init --bare -q ' . $q . ' 2>&1')
+    && execCheck(
+      $git . ' -C ' . $q . ' fetch -q --depth 1 --filter=blob:none '
+        . escapeshellarg($repository) . ' ' . escapeshellarg('refs/heads/' . $branch) . ' 2>&1'
+    )
+  ) {
+    $value = execValue($git . ' -C ' . $q . ' rev-parse --verify -q ' . escapeshellarg('FETCH_HEAD:' . $subdir));
+    if (is_string($value) && preg_match('/^[0-9a-f]{40,64}$/i', $value)) {
+      $hash = $value;
+    }
+  }
+
+  try {
+    eirRemoveDirectory($scratch);
+  } catch (RuntimeException $e) {
+    // A leftover probe is harmless; it is removed on the next run.
+  }
+
+  return $hash;
 }
 
 function eirUserSshDir(): string
@@ -998,7 +1081,11 @@ function eirRemoveDirectory(string $dir): void
         throw new RuntimeException('Could not remove directory: ' . $path);
       }
     } elseif (!@unlink($path)) {
-      throw new RuntimeException('Could not remove file: ' . $path);
+      // Git object files are read-only; Windows refuses to unlink those.
+      @chmod($path, 0666);
+      if (!@unlink($path)) {
+        throw new RuntimeException('Could not remove file: ' . $path);
+      }
     }
   }
 

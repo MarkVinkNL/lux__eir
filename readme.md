@@ -57,6 +57,16 @@ php eir/run.php -s       # silent
 php eir/run.php -h       # help
 ```
 
+### Monorepo (`EIR_GIT_SUBDIR`)
+
+When the Application lives in a folder of a larger repository (designs, prototypes, Eir itself next to it), set `EIR_GIT_SUBDIR` to that folder, e.g. `app`. Empty (default) means the repository root is the Application.
+
+- Clone: shallow, sparse clone of only that folder into `{site}--repo/`, then the folder is moved to `EIR_SITE_FOLDER`. The deployed folder has no `.git`.
+- Submodules are initialised only inside that folder.
+- `last_commit` holds the commit on line 1 and the tree hash of the folder on line 2.
+- Commit gate: compares that tree hash with the remote (one-commit, tree-only fetch into `{new}--probe/`), so commits outside the folder do not Deploy. If the probe fails, Deploy proceeds.
+- Local: no submodule registration (the folder is either tracked by the workspace itself, or a subdir clone without `.git`).
+
 ### First run
 
 If `{environment}/.config` is missing, Eir copies `files/.config.local` or `files/.config.server` and exits. Edit `.config`, then run again.

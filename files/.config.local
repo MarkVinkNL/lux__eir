@@ -14,6 +14,8 @@ EIR_FILES_FOLDER=files
 
 EIR_GIT_REMOTE_BRANCH=main
 EIR_GIT_REPOSITORY=git@github.com:MarkVinkNL/ivory.nl.git
+# Monorepo: folder inside the repository that holds the Application (deployed to EIR_SITE_FOLDER)
+# EIR_GIT_SUBDIR=app
 
 # Import source. Local only; never written to app/.env. Prompted if missing when running -i / -m.
 # EIR_IMPORT_DB_HOST=

@@ -49,12 +49,13 @@ $composer = $cli->config('EIR_SYS_COMPOSER');
 $sysEnv = $cli->config('EIR_SYS_ENV');
 $repository = $cli->config('EIR_GIT_REPOSITORY');
 $branch = $cli->config('EIR_GIT_REMOTE_BRANCH');
+$subdir = eirGitSubdir($cli);
 
 $cli
   ->echo('---------------------------------------------------------------')
   ->echo('| EIR  : ' . $eir)
   ->echo('| home : ' . $home)
-  ->echo('| site : ' . $site)
+  ->echo('| site : ' . $site . ($subdir !== '' ? '  (from repo ' . $subdir . '/)' : ''))
   ->echo('| env  : ' . $sysEnv)
   ->echo('---------------------------------------------------------------' . PHP_EOL);
 
@@ -238,9 +239,21 @@ function eirEnsureAppKey(CLI $cli, string $php, string $cwd, array $envFormat): 
   }
 }
 
-function eirCloneApp(CLI $cli, string $git, string $repository, string $branch, string $target, string $sysEnv): void
+/**
+ * Clone the Application into $target.
+ * With EIR_GIT_SUBDIR set, only that folder of the repository ends up in $target (no .git);
+ * the returned commit/tree hashes are what last_commit records.
+ *
+ * @return array{commit: string, tree: ?string}|null null when $target is a plain clone (read hashes from it)
+ */
+function eirCloneApp(CLI $cli, string $git, string $repository, string $branch, string $target, string $sysEnv): ?array
 {
   eirEnsureGithubSsh($cli);
+
+  $subdir = eirGitSubdir($cli);
+  if ($subdir !== '') {
+    return eirCloneAppSubdir($cli, $git, $repository, $branch, $subdir, $target);
+  }
 
   // Local: full fetch refspec so other branches are available for development.
   // Server: single-branch keeps Deploy clones small.
@@ -253,6 +266,79 @@ function eirCloneApp(CLI $cli, string $git, string $repository, string $branch, 
 
   chdir($target);
   execOrFail($git . ' submodule update --init --recursive', $cli);
+
+  return null;
+}
+
+/**
+ * Monorepo: sparse, shallow clone of $subdir into "$target--repo", then move $subdir to $target.
+ *
+ * @return array{commit: string, tree: string}
+ */
+function eirCloneAppSubdir(CLI $cli, string $git, string $repository, string $branch, string $subdir, string $target): array
+{
+  $DS = DIRECTORY_SEPARATOR;
+  $repo = $target . '--repo';
+  $q = escapeshellarg($repo);
+
+  if (file_exists($target)) {
+    $cli->error('Clone target already exists: ' . $target)->exit(1);
+  }
+
+  try {
+    eirRemoveDirectory($repo);
+  } catch (RuntimeException $e) {
+    $cli->error($e->getMessage())->exit(1);
+  }
+
+  $cli->echo('Cloning ' . $repository . ' (' . $branch . ') [sparse: ' . $subdir . '/] → ' . $target);
+  execOrFail(
+    $git . ' clone -q --depth 1 --filter=blob:none --sparse --single-branch -b ' . escapeshellarg($branch)
+      . ' ' . escapeshellarg($repository) . ' ' . $q . ' 2>&1',
+    $cli
+  );
+  execOrFail($git . ' -C ' . $q . ' sparse-checkout set ' . escapeshellarg($subdir) . ' 2>&1', $cli);
+
+  // Submodules inside the Application folder only (e.g. not eir/ at the repo root).
+  if (is_file($repo . $DS . '.gitmodules')) {
+    execOrFail($git . ' -C ' . $q . ' submodule update --init --recursive --depth 1 -- ' . escapeshellarg($subdir) . ' 2>&1', $cli);
+  }
+
+  $commit = execValue($git . ' -C ' . $q . ' rev-parse HEAD');
+  $tree = execValue($git . ' -C ' . $q . ' rev-parse ' . escapeshellarg('HEAD:' . $subdir));
+  if (!is_string($commit) || !is_string($tree)) {
+    $cli->error('Could not read commit/tree hash of ' . $subdir . '/ in ' . $repo)->exit(1);
+  }
+
+  $source = $repo . $DS . str_replace('/', $DS, $subdir);
+  if (!is_file($source . $DS . 'artisan')) {
+    $cli->error('EIR_GIT_SUBDIR=' . $subdir . ' does not contain a Laravel Application (no artisan)')->exit(1);
+  }
+
+  if (!rename($source, $target)) {
+    $cli->error('Could not move ' . $source . ' → ' . $target)->exit(1);
+  }
+
+  try {
+    eirRemoveDirectory($repo);
+  } catch (RuntimeException $e) {
+    $cli->echo('Could not remove ' . $repo . ' (removed on the next Deploy): ' . $e->getMessage());
+  }
+
+  return ['commit' => $commit, 'tree' => $tree];
+}
+
+/**
+ * Write last_commit from a subdir clone's hashes, or from the plain clone at $sitePath.
+ */
+function eirRecordDeployedCommit(CLI $cli, string $home, string $sitePath, string $git, ?array $cloned): void
+{
+  if ($cloned !== null) {
+    eirWriteLastCommit($cli, $home, $cloned['commit'], $cloned['tree']);
+    return;
+  }
+
+  writeLastCommit($sitePath, $home, $git, $cli);
 }
 
 /**
@@ -279,9 +365,10 @@ function eirInitialInstall(
     $cli->error('Site folder unexpectedly exists')->exit(1);
   }
 
-  eirCloneApp($cli, $git, $repository, $branch, $site, $sysEnv);
+  $cloned = eirCloneApp($cli, $git, $repository, $branch, $site, $sysEnv);
 
-  if ($sysEnv === 'local') {
+  // A subdir clone has no .git of its own, so it cannot become a submodule.
+  if ($sysEnv === 'local' && $cloned === null) {
     eirEnsureLocalAppSubmodule($cli, $git, $home, $siteFolder, $repository, $branch);
   }
 
@@ -324,7 +411,7 @@ function eirInitialInstall(
   }
 
   eirMigrateAndClear($cli, $php, $site);
-  writeLastCommit($site, $home, $git, $cli);
+  eirRecordDeployedCommit($cli, $home, $site, $git, $cloned);
 
   $cli->echo('Initial install complete.')->exit(0);
 }
@@ -346,7 +433,12 @@ function eirLocalExisting(
   string $branch
 ): void {
   $cli->echo('Local refresh');
-  eirEnsureLocalAppSubmodule($cli, $git, $home, $siteFolder, $repository, $branch);
+  if (eirGitSubdir($cli) === '') {
+    eirEnsureLocalAppSubmodule($cli, $git, $home, $siteFolder, $repository, $branch);
+  } else {
+    // Monorepo: the Application folder is tracked by the workspace (or a subdir clone) — no submodule.
+    $cli->echo('EIR_GIT_SUBDIR set — skipping submodule registration for ' . $siteFolder . '/');
+  }
   $envFormat = eirCompileEnv($cli, $config, $site, $site);
 
   if (!is_dir($site . DIRECTORY_SEPARATOR . 'vendor')) {
@@ -378,8 +470,11 @@ function eirServerDeploy(
   string $branch
 ): void {
   $DS = DIRECTORY_SEPARATOR;
+  $subdir = eirGitSubdir($cli);
   $cli->cd($site);
 
+  // Commit gate. Monorepo (EIR_GIT_SUBDIR): compare the tree hash of that folder, so commits
+  // outside it do not trigger a Deploy. Otherwise: compare the branch tip commit.
   do {
     if (argCheck(['-f', '-force'])) {
       break;
@@ -387,21 +482,28 @@ function eirServerDeploy(
     if (!is_dir($site)) {
       break;
     }
-    if (!execCheck($git . ' rev-parse --git-dir 2>&1')) {
+    if (!file_exists($home . $DS . 'last_commit')) {
       break;
     }
 
-    $lastCommitFile = $home . $DS . 'last_commit';
-    if (!file_exists($lastCommitFile)) {
-      break;
-    }
+    $deployed = eirReadLastCommit($home);
 
-    $remoteHash = remoteCommitHash($git, $repository, $branch);
-    $deployedHash = trim((string) file_get_contents($lastCommitFile));
+    if ($subdir !== '') {
+      $remoteHash = eirRemoteSubdirTreeHash($git, $repository, $branch, $subdir, $new . '--probe');
+      $deployedHash = $deployed['tree'];
+      $unchanged = 'No changes in ' . $subdir . '/ — stop Deploy';
+    } else {
+      if (!execCheck($git . ' rev-parse --git-dir 2>&1')) {
+        break;
+      }
+      $remoteHash = remoteCommitHash($git, $repository, $branch);
+      $deployedHash = $deployed['commit'];
+      $unchanged = 'No new commit — stop Deploy';
+    }
 
     if ($remoteHash && $remoteHash === $deployedHash) {
       $cli
-        ->echo('No new commit — stop Deploy')
+        ->echo($unchanged)
         ->echo($remoteHash)
         ->echo('Use -f or -force to redeploy')
         ->exit(0);
@@ -422,7 +524,7 @@ function eirServerDeploy(
     execOrFail('rm -rf ' . escapeshellarg($new), $cli);
   }
 
-  eirCloneApp($cli, $git, $repository, $branch, $new, $sysEnv);
+  $cloned = eirCloneApp($cli, $git, $repository, $branch, $new, $sysEnv);
   $envFormat = eirCompileEnv($cli, $config, $new, $site);
   eirComposerInstall($cli, $composer, $sysEnv, $new);
   eirEnsureAppKey($cli, $php, $new, $envFormat);
@@ -430,7 +532,7 @@ function eirServerDeploy(
   // Migrate/cache on new_app — failure aborts without swap
   eirMigrateAndClear($cli, $php, $new);
 
-  writeLastCommit($new, $home, $git, $cli);
+  eirRecordDeployedCommit($cli, $home, $new, $git, $cloned);
 
   $cli->cd($home);
   $cli->echo('Swapping ' . $siteFolder . ' ↔ backup');

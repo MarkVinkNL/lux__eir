@@ -16,6 +16,8 @@ deploy.log
 backup/
 backup--old/
 new_app/
+*--repo/
+*--probe/
 eir-media-import/
 eir-media-import.tar
 eir-media-import.err
