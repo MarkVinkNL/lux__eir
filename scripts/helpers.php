@@ -1120,6 +1120,10 @@ function eirWriteGitkeepFile(string $dir): void
 
 function eirIsWindowsJunction(string $path): bool
 {
+  // A preceding is_link() (lstat) leaves a stat-cache entry that makes is_dir()
+  // return false for a junction (seen on PHP 8.5 / Windows). Clear it first.
+  clearstatcache(true, $path);
+
   if (PHP_OS_FAMILY !== 'Windows' || !is_dir($path)) {
     return false;
   }
