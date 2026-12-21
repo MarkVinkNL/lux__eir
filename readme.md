@@ -62,6 +62,7 @@ php eir/run.php -h       # help
 When the Application lives in a folder of a larger repository (designs, prototypes, Eir itself next to it), set `EIR_GIT_SUBDIR` to that folder, e.g. `app`. Empty (default) means the repository root is the Application.
 
 - Clone: shallow, sparse clone of only that folder into `{site}--repo/`, then the folder is moved to `EIR_SITE_FOLDER`. The deployed folder has no `.git`.
+- Git older than 2.25 has no sparse clone: Eir then makes a shallow clone and checks out only that folder via `core.sparseCheckout`. Same result, larger download.
 - Submodules are initialised only inside that folder.
 - `last_commit` holds the commit on line 1 and the tree hash of the folder on line 2.
 - Commit gate: compares that tree hash with the remote (one-commit, tree-only fetch into `{new}--probe/`), so commits outside the folder do not Deploy. If the probe fails, Deploy proceeds.

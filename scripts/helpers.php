@@ -472,6 +472,19 @@ function eirGitSubdir(CLI $cli): string
 }
 
 /**
+ * git clone --sparse and git sparse-checkout exist since git 2.25.
+ * Unknown version = false, so callers use the variant that works everywhere.
+ */
+function eirGitSupportsSparseClone(string $git): bool
+{
+  $version = execValue($git . ' --version');
+
+  return is_string($version)
+    && preg_match('/(\d+\.\d+(?:\.\d+)?)/', $version, $match) === 1
+    && version_compare($match[1], '2.25', '>=');
+}
+
+/**
  * Tree hash of $subdir at the tip of $branch, without a checkout.
  * Fetches one commit plus trees (no file contents) into a throwaway bare repo.
  * Returns null when the probe fails, so the caller deploys rather than skips.
@@ -486,11 +499,13 @@ function eirRemoteSubdirTreeHash(string $git, string $repository, string $branch
 
   $q = escapeshellarg($scratch);
   $hash = null;
+  // Older git refuses --filter here; without it the probe also fetches file contents.
+  $filter = eirGitSupportsSparseClone($git) ? ' --filter=blob:none' : '';
 
   if (
     execCheck($git . ' init --bare -q ' . $q . ' 2>&1')
     && execCheck(
-      $git . ' -C ' . $q . ' fetch -q --depth 1 --filter=blob:none '
+      $git . ' -C ' . $q . ' fetch -q --depth 1' . $filter . ' '
         . escapeshellarg($repository) . ' ' . escapeshellarg('refs/heads/' . $branch) . ' 2>&1'
     )
   ) {

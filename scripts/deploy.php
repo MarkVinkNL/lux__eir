@@ -292,12 +292,33 @@ function eirCloneAppSubdir(CLI $cli, string $git, string $repository, string $br
   }
 
   $cli->echo('Cloning ' . $repository . ' (' . $branch . ') [sparse: ' . $subdir . '/] → ' . $target);
-  execOrFail(
-    $git . ' clone -q --depth 1 --filter=blob:none --sparse --single-branch -b ' . escapeshellarg($branch)
-      . ' ' . escapeshellarg($repository) . ' ' . $q . ' 2>&1',
-    $cli
-  );
-  execOrFail($git . ' -C ' . $q . ' sparse-checkout set ' . escapeshellarg($subdir) . ' 2>&1', $cli);
+  if (eirGitSupportsSparseClone($git)) {
+    execOrFail(
+      $git . ' clone -q --depth 1 --filter=blob:none --sparse --single-branch -b ' . escapeshellarg($branch)
+        . ' ' . escapeshellarg($repository) . ' ' . $q . ' 2>&1',
+      $cli
+    );
+    execOrFail($git . ' -C ' . $q . ' sparse-checkout set ' . escapeshellarg($subdir) . ' 2>&1', $cli);
+  } else {
+    // git < 2.25: no clone --sparse / sparse-checkout command. Same result via core.sparseCheckout;
+    // downloads all files of the one commit, but only checks out $subdir.
+    execOrFail(
+      $git . ' clone -q --depth 1 --no-checkout --single-branch -b ' . escapeshellarg($branch)
+        . ' ' . escapeshellarg($repository) . ' ' . $q . ' 2>&1',
+      $cli
+    );
+    execOrFail($git . ' -C ' . $q . ' config core.sparseCheckout true 2>&1', $cli);
+
+    $infoDir = $repo . $DS . '.git' . $DS . 'info';
+    if (!is_dir($infoDir) && !mkdir($infoDir, 0777, true) && !is_dir($infoDir)) {
+      $cli->error('Could not create ' . $infoDir)->exit(1);
+    }
+    if (file_put_contents($infoDir . $DS . 'sparse-checkout', "/.gitmodules\n/" . $subdir . "/\n") === false) {
+      $cli->error('Could not write sparse-checkout in ' . $infoDir)->exit(1);
+    }
+
+    execOrFail($git . ' -C ' . $q . ' checkout -q ' . escapeshellarg($branch) . ' 2>&1', $cli);
+  }
 
   // Submodules inside the Application folder only (e.g. not eir/ at the repo root).
   if (is_file($repo . $DS . '.gitmodules')) {
