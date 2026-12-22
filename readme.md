@@ -84,7 +84,7 @@ If `{environment}/.config` is missing, Eir copies `files/.config.local` or `file
 
 ### Import (local only)
 
-`php eir/run.php -i` dumps a remote MySQL/MariaDB (`EIR_IMPORT_DB_*`) into this Environment’s `DB_*` database, then runs `migrate --force` for catch-up.
+`php eir/run.php -i` dumps a remote MySQL/MariaDB (`EIR_IMPORT_DB_*`) into this Environment’s `DB_*` database, then runs `migrate --force` for catch-up. Once the dump has succeeded, **all** existing tables and views in the local database are dropped before loading, including tables that do not exist in the source.
 
 `php eir/run.php -m` copies a remote Environment’s media folders (`EIR_IMPORT_SSH_*`) over SSH into this Environment. Enter the path you `cd` to after login, e.g. `production`. Remote `public_images` / `public_files` are used when `images` / `files` are absent, and land in the local `images` / `files` folders. SSH key authentication only (no password prompt). Combine with `-i` to do both.
 

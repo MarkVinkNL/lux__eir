@@ -918,7 +918,82 @@ function eirResolveImportSource(CLI $cli): array
 }
 
 /**
+ * Drop every table and view in the Import target database.
+ *
+ * A dump only drops the tables it contains itself. Tables that exist only in the
+ * target would survive next to the imported `migrations` table, and make the
+ * catch-up migrate fail with "table already exists".
+ *
+ * Works per table instead of DROP DATABASE, so the database keeps its charset and
+ * the user does not need CREATE DATABASE rights.
+ */
+function eirDropAllTables(string $mysql, string $defaultsFile, string $database): int
+{
+  $mysqlCmd = escapeshellarg($mysql)
+    . ' --defaults-extra-file=' . escapeshellarg($defaultsFile)
+    . ' --default-character-set=utf8mb4';
+
+  // Keep stderr out of the output: client warnings must not be read as table names.
+  exec(
+    $mysqlCmd . ' --batch --raw --skip-column-names'
+      . ' --execute=' . escapeshellarg('SHOW FULL TABLES')
+      . ' ' . escapeshellarg($database),
+    $rows,
+    $listCode
+  );
+  if ($listCode !== 0) {
+    throw new RuntimeException('Could not list tables in ' . $database . ' (' . $listCode . ')');
+  }
+
+  $statements = [];
+  foreach ($rows as $row) {
+    $columns = explode("\t", rtrim($row, "\r\n"));
+    if (count($columns) !== 2) {
+      throw new RuntimeException('Unexpected table listing for ' . $database . ': ' . $row);
+    }
+
+    [$name, $type] = $columns;
+    $statements[] = ($type === 'VIEW' ? 'DROP VIEW' : 'DROP TABLE')
+      . ' IF EXISTS `' . str_replace('`', '``', $name) . '`;';
+  }
+
+  if ($statements === []) {
+    return 0;
+  }
+
+  $sqlFile = tempnam(sys_get_temp_dir(), 'eir_drop_');
+  if ($sqlFile === false) {
+    throw new RuntimeException('Could not create temporary SQL file');
+  }
+
+  try {
+    // Foreign keys would otherwise dictate the drop order.
+    $sql = "SET FOREIGN_KEY_CHECKS=0;\n" . implode("\n", $statements) . "\n";
+    if (file_put_contents($sqlFile, $sql) === false) {
+      throw new RuntimeException('Could not write temporary SQL file');
+    }
+
+    exec(
+      $mysqlCmd . ' ' . escapeshellarg($database) . ' < ' . escapeshellarg($sqlFile) . ' 2>&1',
+      $dropOutput,
+      $dropCode
+    );
+    if ($dropCode !== 0) {
+      throw new RuntimeException(
+        'Could not drop tables in ' . $database . ' (' . $dropCode . ')'
+        . PHP_EOL . implode(PHP_EOL, $dropOutput)
+      );
+    }
+  } finally {
+    @unlink($sqlFile);
+  }
+
+  return count($statements);
+}
+
+/**
  * Dump a remote MySQL/MariaDB database into this Environment’s DB_* database.
+ * All existing target tables and views are dropped once the dump has succeeded.
  * Caller runs migrate/cache afterwards.
  */
 function eirImportDatabase(CLI $cli, string $home): void
@@ -969,6 +1044,8 @@ function eirImportDatabase(CLI $cli, string $home): void
     . $targetDatabase . ' on ' . $targetHost . ':' . $targetPort
     . ' with a dump of '
     . $source['database'] . ' on ' . $source['host'] . ':' . $source['port']
+    . '. ALL existing tables and views in ' . $targetDatabase
+    . ' are dropped first, including tables that are not in the source.'
   );
 
   if (!$cli->promptBool('Type yes to continue: ', 'yes')) {
@@ -1027,6 +1104,11 @@ function eirImportDatabase(CLI $cli, string $home): void
     if (!is_file($dumpFile) || filesize($dumpFile) === 0) {
       $cli->error('mysqldump produced an empty dump file')->exit(1);
     }
+
+    // Only after a successful dump, so a failed connection never costs local data.
+    $cli->echo('Dropping existing tables in ' . $targetDatabase . '...');
+    $droppedCount = eirDropAllTables($mysql, $targetDefaults, $targetDatabase);
+    $cli->echo('Dropped ' . $droppedCount . ' tables/views.');
 
     $cli->echo('Loading dump into ' . $targetDatabase . '...');
     $loadCmd = escapeshellarg($mysql)
